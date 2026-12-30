@@ -345,6 +345,7 @@ export function renderSection(
   const featureCards =
     section.layout === "feature-cards"
       ? section.featureCards ?? {
+          display: "grid",
           desktopColumns: 3,
           phoneColumns: 1,
           imageShape: "square",
@@ -352,8 +353,9 @@ export function renderSection(
         }
       : undefined;
   const featureAttributes = featureCards
-    ? ` data-feature-desktop-columns="${featureCards.desktopColumns}" data-feature-phone-columns="${featureCards.phoneColumns}" data-feature-image-shape="${featureCards.imageShape}" data-feature-image-fit="${featureCards.imageFit}"`
+    ? ` data-feature-display="${featureCards.display}" data-feature-desktop-columns="${featureCards.desktopColumns}" data-feature-phone-columns="${featureCards.phoneColumns}" data-feature-image-shape="${featureCards.imageShape}" data-feature-image-fit="${featureCards.imageFit}"`
     : "";
+  const carouselAttributes = featureCards?.display === "carousel" ? ` role="region" aria-label="Feature cards" aria-roledescription="carousel" tabindex="0"` : "";
   const responsive = section.responsiveOverrides,
     attributes = (["desktop", "tablet", "mobile"] as const)
       .flatMap((device) => {
@@ -373,7 +375,7 @@ export function renderSection(
   const animation = section.animation?.preset && section.animation.preset !== "none"
     ? ` data-animation="${section.animation.preset}" data-animation-delay="${section.animation.delay ?? 0}" data-animation-once="${section.animation.once !== false}"`
     : "";
-  return `<section${section.anchor ? ` id="${escape(section.anchor)}"` : ""} class="blog-section layout-${section.layout} width-${section.width} spacing-${section.spacing} background-${section.background} image-${section.imagePosition ?? "right"} mobile-${section.mobileOrder ?? "text-first"}"${featureAttributes}${attributes}${animation}${spacing ? ` style="${spacing}"` : ""}><div class="blog-columns" style="--blog-columns:${section.columns.length}">${section.columns.map((column) => `<div class="blog-column">${column.blocks.map((block) => renderBlock(block, content, allowBindings)).join("")}</div>`).join("")}</div></section>`;
+  return `<section${section.anchor ? ` id="${escape(section.anchor)}"` : ""} class="blog-section layout-${section.layout} width-${section.width} spacing-${section.spacing} background-${section.background} image-${section.imagePosition ?? "right"} mobile-${section.mobileOrder ?? "text-first"}"${featureAttributes}${attributes}${animation}${spacing ? ` style="${spacing}"` : ""}><div class="blog-columns" style="--blog-columns:${section.columns.length}"${carouselAttributes}>${section.columns.map((column) => `<div class="blog-column">${column.blocks.map((block) => renderBlock(block, content, allowBindings)).join("")}</div>`).join("")}</div></section>`;
 }
 export function renderBlog(input: BlogContent) {
   const content = blogContent.parse(input);

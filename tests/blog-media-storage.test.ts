@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   type S3Client,
 } from "@aws-sdk/client-s3";
 import {
   mediaStorage,
+  publicMediaUrl,
   s3MediaStorage,
   withLegacyLocalMedia,
 } from "../src/features/blog-posts/blog-media-storage.ts";
@@ -21,12 +24,13 @@ test("S3 media storage preserves bytes, lists metadata and cleans up failed writ
       command:
         | PutObjectCommand
         | GetObjectCommand
+        | HeadObjectCommand
         | ListObjectsV2Command
         | DeleteObjectCommand,
     ) {
       if (command instanceof PutObjectCommand) {
         const key = command.input.Key!;
-        if (failMetadata && key.includes("/metadata/"))
+        if (failMetadata && key.endsWith("/metadata.json"))
           throw new Error("metadata failed");
         objects.set(
           key,
@@ -42,6 +46,22 @@ test("S3 media storage preserves bytes, lists metadata and cleans up failed writ
           throw error;
         }
         return { Body: { transformToByteArray: async () => value } };
+      }
+      if (command instanceof HeadObjectCommand) {
+        const value = objects.get(command.input.Key!);
+        if (!value) { const error = new Error("missing"); error.name = "NotFound"; throw error; }
+        return { ContentLength: value.length };
+      }
+      if (command instanceof CopyObjectCommand) {
+        const source = command.input.CopySource!.replace(/^[^/]+\//, "");
+        const value = objects.get(source);
+        if (!value) {
+          const error = new Error("missing");
+          error.name = "NoSuchKey";
+          throw error;
+        }
+        objects.set(command.input.Key!, value);
+        return {};
       }
       if (command instanceof DeleteObjectCommand) {
         objects.delete(command.input.Key!);
@@ -67,18 +87,50 @@ test("S3 media storage preserves bytes, lists metadata and cleans up failed writ
   assert.deepEqual(await storage.content("upload-one"), original);
   assert.equal(
     (await storage.metadata("upload-one")).toString(),
-    '{"id":"upload-one"}',
+    '{"id":"upload-one","storageKey":"media/private/blog/upload-one/content"}',
+  );
+  await storage.publish("upload-one");
+  assert.deepEqual(
+    objects.get("media/public/blog/upload-one/content"),
+    original,
   );
   failMetadata = true;
   await assert.rejects(
     storage.write("upload-two", original, "image/png", "{}"),
     /metadata failed/,
   );
-  assert.equal(objects.has("blog-uploads/content/upload-two"), false);
+  assert.equal(objects.has("media/private/blog/upload-two/content"), false);
   await assert.rejects(
     storage.content("missing"),
     (error: NodeJS.ErrnoException) => error.code === "ENOENT",
   );
+});
+
+test("development S3 keys keep original filenames under category and year folders", async () => {
+  const objects = new Map<string, Buffer>();
+  const client = {
+    async send(command: PutObjectCommand | GetObjectCommand | ListObjectsV2Command | HeadObjectCommand | DeleteObjectCommand) {
+      if (command instanceof HeadObjectCommand) {
+        const value = objects.get(command.input.Key!);
+        if (!value) { const error = new Error("missing"); error.name = "NotFound"; throw error; }
+        return { ContentLength: value.length };
+      }
+      if (command instanceof PutObjectCommand) { objects.set(command.input.Key!, Buffer.from(command.input.Body as string | Uint8Array)); return {}; }
+      if (command instanceof GetObjectCommand) {
+        const value = objects.get(command.input.Key!);
+        if (!value) { const error = new Error("missing"); error.name = "NoSuchKey"; throw error; }
+        return { Body: { transformToByteArray: async () => value } };
+      }
+      if (command instanceof DeleteObjectCommand) { objects.delete(command.input.Key!); return {}; }
+      return { Contents: [...objects.keys()].filter(key => key.startsWith(command.input.Prefix!)).map(Key => ({ Key })), IsTruncated: false };
+    },
+  } as unknown as S3Client;
+  const storage = s3MediaStorage(client, "development", "dev/");
+  const bytes = Buffer.from("image-bytes");
+  await storage.write("upload-one", bytes, "image/jpeg", JSON.stringify({ id: "upload-one", folder: "blog", label: "fallback.jpeg", createdAt: "2026-12-01T00:00:00.000Z", source: { system: "wordpress", path: "2025/04/Original Image.jpeg" } }));
+  const metadata = JSON.parse((await storage.metadata("upload-one")).toString("utf8"));
+  assert.equal(metadata.storageKey, "dev/media/private/blogs/2025/04/Original Image.jpeg");
+  assert.deepEqual(await storage.content("upload-one"), bytes);
 });
 
 test("S3 configuration fails closed when bucket or region is missing", () => {
@@ -101,6 +153,22 @@ test("S3 configuration fails closed when bucket or region is missing", () => {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test("public media URLs use only an HTTPS custom media origin", () => {
+  const before = process.env.MEDIA_PUBLIC_BASE_URL;
+  try {
+    process.env.MEDIA_PUBLIC_BASE_URL = "https://media.thefinchdesign.com";
+    assert.equal(
+      publicMediaUrl("upload-one"),
+      "https://media.thefinchdesign.com/media/public/blog/upload-one/content",
+    );
+    process.env.MEDIA_PUBLIC_BASE_URL = "http://d2iebibwpgv059.cloudfront.net";
+    assert.throws(() => publicMediaUrl("upload-one"), /HTTPS origin/);
+  } finally {
+    if (before === undefined) delete process.env.MEDIA_PUBLIC_BASE_URL;
+    else process.env.MEDIA_PUBLIC_BASE_URL = before;
   }
 });
 

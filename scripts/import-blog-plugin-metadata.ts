@@ -152,6 +152,7 @@ async function main() {
             scheduledAt: true,
             scheduledContent: true,
             publishedRevisionId: true,
+            publishedRevision: { select: { content: true } },
             trashedAt: true,
             version: true,
             createdById: true,
@@ -162,8 +163,11 @@ async function main() {
     });
     const plans = rows.flatMap((row) => {
       const post = row.targetPost;
-      if (!post || post.publishedRevisionId || post.trashedAt) return [];
-      const result = mergePluginMetadata(post.draft, row.source);
+      if (!post || post.trashedAt) return [];
+      const result = mergePluginMetadata(
+        post.publishedRevision?.content ?? post.draft,
+        row.source,
+      );
       if (!result.imported) return [];
       const scheduled = post.scheduledAt !== null;
       if (scheduled && !post.scheduledContent)
@@ -203,7 +207,6 @@ async function main() {
       mappedDrafts: rows.filter(
         (row) =>
           row.targetPost &&
-          !row.targetPost.publishedRevisionId &&
           !row.targetPost.trashedAt,
       ).length,
       recordsToUpdate: plans.length,
@@ -255,21 +258,25 @@ async function main() {
       conflicts = 0;
     for (const plan of plans) {
       const changed = await db.$transaction(async (tx) => {
-        const fresh = await tx.blogPost.findUnique({
-          where: { id: plan.post.id },
-        });
+        const fresh = await tx.blogPost.findUnique({ where: { id: plan.post.id }, include: { publishedRevision: { select: { content: true } } } });
         if (
           !fresh ||
           fresh.version !== plan.post.version ||
           fresh.scheduledAt?.getTime() !== plan.post.scheduledAt?.getTime()
         )
           return false;
-        const result = mergePluginMetadata(fresh.draft, plan.source);
+        const result = mergePluginMetadata(
+          fresh.publishedRevision?.content ?? fresh.draft,
+          plan.source,
+        );
         if (!result.imported) return true;
         const schedule = fresh.scheduledAt
           ? mergePluginMetadata(fresh.scheduledContent, plan.source)
           : null;
         if (fresh.scheduledAt && !fresh.scheduledContent) return false;
+        const revision = fresh.publishedRevisionId
+          ? await tx.blogRevision.create({ data: { postId: fresh.id, actorId: fresh.createdById, content: result.draft } })
+          : null;
         const saved = await tx.blogPost.updateMany({
           where: {
             id: fresh.id,
@@ -278,6 +285,7 @@ async function main() {
           },
           data: {
             draft: result.draft,
+            ...(revision ? { publishedRevisionId: revision.id } : {}),
             ...(schedule?.imported ? { scheduledContent: schedule.draft } : {}),
             version: { increment: 1 },
           },

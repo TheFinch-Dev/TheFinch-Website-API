@@ -30,6 +30,10 @@ model User {
   blogCategories BlogCategory[]
   cmsDesigns CmsDesign[]
   cmsDesignRevisions CmsDesignRevision[]
+  cmsPages CmsPage[]
+  cmsPageRevisions CmsPageRevision[]
+  cmsForms CmsForm[]
+  cmsFormRevisions CmsFormRevision[]
 }
 
 model LoginHistory {
@@ -104,6 +108,26 @@ model AuthVerification {
 enum UserStatus {
   ACTIVE
   SUSPENDED
+}
+
+enum CmsPageKind {
+  PAGE
+  SOLUTION
+  PORTFOLIO
+  JOB
+  TESTIMONIAL
+  HIRE_US
+}
+
+enum CmsFormEntrySource {
+  WORDPRESS
+  PUBLIC
+}
+
+enum CmsFormEntryStatus {
+  ACTIVE
+  SPAM
+  TRASH
 }
 
 
@@ -202,7 +226,8 @@ model ApiErrorLog {
 
 model Lead {
   id             String @id @default(cuid())
-  createdById    String
+  createdById    String?
+  sourceFormId   Int?
   ownerId        String?
   status         LeadStatus @default(NEW_INQUIRY)
   version        Int @default(0)
@@ -224,12 +249,15 @@ model Lead {
   notes          String @default("") @db.VarChar(4000)
   description    String @db.Text
   source         String @default("MANUAL") @db.VarChar(16)
+  analyticsConsent Boolean @default(false)
+  analyticsSessionId String? @db.Char(36)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @default(now()) @updatedAt
-  createdBy      User @relation(fields: [createdById], references: [id])
+  createdBy      User? @relation(fields: [createdById], references: [id])
   owner          User? @relation("LeadOwner", fields: [ownerId], references: [id])
   @@index([createdAt, id])
   @@index([ownerId, createdAt, id])
+  @@index([sourceFormId, createdAt, id])
 }
 
 enum LeadStatus {
@@ -260,7 +288,7 @@ model BlogPost {
   id String @id @default(cuid())
   slug String @unique @db.VarChar(160)
   title String @db.VarChar(200)
-  createdById String
+  createdById    String
   draft Json
   version Int @default(0)
   position Int @default(0)
@@ -273,7 +301,9 @@ model BlogPost {
   scheduleError String? @db.VarChar(255)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  createdBy User @relation(fields: [createdById], references: [id])
+  createdBy      User @relation(fields: [createdById], references: [id])
+  authorId String?
+  author BlogAuthor? @relation(fields: [authorId], references: [id], onDelete: SetNull)
   wordpressSource WordpressBlogSource?
   revisions BlogRevision[] @relation("PostRevisions")
   publishedRevision BlogRevision? @relation("PublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -281,6 +311,22 @@ model BlogPost {
   @@index([position, id])
   @@index([trashedAt, scheduledAt])
   @@index([trashedAt, createdAt, id])
+  @@index([authorId])
+}
+
+// Blog authors are editorial profiles, deliberately separate from application users.
+model BlogAuthor {
+  id String @id @default(cuid())
+  wordpressId Int? @unique
+  name String @db.VarChar(120)
+  email String @unique @db.VarChar(191)
+  photoUrl String? @db.VarChar(1000)
+  bio String @default("") @db.Text
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  posts BlogPost[]
+  @@index([name, id])
 }
 
 model BlogRevision {
@@ -318,9 +364,9 @@ model BlogCategory {
   id String @id @default(cuid())
   name String @db.VarChar(80)
   slug String @unique @db.VarChar(100)
-  createdById String
+  createdById    String
   createdAt DateTime @default(now())
-  createdBy User @relation(fields: [createdById], references: [id])
+  createdBy      User @relation(fields: [createdById], references: [id])
 }
 
 model CmsDesign {
@@ -372,7 +418,7 @@ model ServicePage {
   slug String @unique @db.VarChar(160)
   draft Json
   version Int @default(0)
-  createdById String
+  createdById    String
   publishedRevisionId String? @unique
   firstPublishedAt DateTime?
   showOnListing Boolean @default(false)
@@ -411,6 +457,148 @@ model WordpressServiceSource {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   targetService ServicePage? @relation(fields: [targetServiceId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  @@id([sourceSite, sourceId])
+}
+
+model CmsForm {
+  id                    String @id @default(cuid())
+  sourceSite            String @default("thefinch.design") @db.VarChar(190)
+  sourceId              Int?
+  sourceHash            String? @db.Char(64)
+  title                 String @db.VarChar(200)
+  slug                  String @unique @db.VarChar(160)
+  draft                 Json
+  version               Int @default(0)
+  publishedRevisionId   String? @unique
+  firstPublishedAt      DateTime?
+  createdById           String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  createdBy             User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  revisions             CmsFormRevision[] @relation("CmsFormRevisions")
+  entries               CmsFormEntry[]
+  publishedRevision     CmsFormRevision? @relation("PublishedCmsFormRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  wordpressSource       WordpressFormSource?
+  @@unique([sourceSite, sourceId])
+  @@index([updatedAt, id])
+}
+
+model CmsFormRevision {
+  id        String @id @default(cuid())
+  formId    String
+  actorId   String?
+  content   Json
+  createdAt DateTime @default(now())
+  form      CmsForm @relation("CmsFormRevisions", fields: [formId], references: [id], onDelete: Restrict)
+  actor     User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  publishedFor CmsForm? @relation("PublishedCmsFormRevision")
+  @@index([formId, createdAt, id])
+}
+
+model CmsFormEntry {
+  id               String @id @default(cuid())
+  formId           String
+  sourceSite       String? @db.VarChar(190)
+  sourceEntryId    Int?
+  submissionId     String? @db.Char(36)
+  fingerprint      String? @db.Char(64)
+  values           Json
+  sourceMetadata   Json?
+  analyticsConsent Boolean @default(false)
+  source           CmsFormEntrySource @default(PUBLIC)
+  status           CmsFormEntryStatus @default(ACTIVE)
+  isRead           Boolean @default(false)
+  isStarred        Boolean @default(false)
+  version          Int @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  form             CmsForm @relation(fields: [formId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  @@unique([sourceSite, sourceEntryId])
+  @@unique([formId, submissionId])
+  @@index([formId, status, createdAt, id])
+  @@index([formId, isRead, createdAt, id])
+  @@index([formId, isStarred, createdAt, id])
+  notes            CmsFormEntryNote[]
+}
+
+model CmsFormEntryNote {
+  id            String @id @default(cuid())
+  entryId       String
+  sourceSite    String @db.VarChar(190)
+  sourceNoteId  Int
+  body          String @db.Text
+  author        String? @db.VarChar(191)
+  noteType      String? @db.VarChar(80)
+  subType       String? @db.VarChar(80)
+  createdAt     DateTime
+  entry         CmsFormEntry @relation(fields: [entryId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  @@unique([sourceSite, sourceNoteId])
+  @@index([entryId, createdAt, id])
+}
+
+model WordpressFormSource {
+  sourceSite String @db.VarChar(190)
+  sourceId Int
+  targetFormId String? @unique
+  sourceStatus String @db.VarChar(32)
+  sourceHash String @db.Char(64)
+  source Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  targetForm CmsForm? @relation(fields: [targetFormId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  @@id([sourceSite, sourceId])
+}
+model CmsPage {
+  id String @id @default(cuid())
+  kind CmsPageKind
+  title String @db.VarChar(200)
+  path String @unique @db.VarChar(191)
+  draft Json
+  version Int @default(0)
+  publishedRevisionId String? @unique
+  firstPublishedAt DateTime?
+  createdById    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy      User @relation(fields: [createdById], references: [id])
+  revisions CmsPageRevision[] @relation("CmsPageRevisions")
+  publishedRevision CmsPageRevision? @relation("CmsPagePublishedRevision", fields: [publishedRevisionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  wordpressSource WordpressPageSource?
+  @@index([kind, updatedAt, id])
+}
+
+model CmsPageRevision {
+  id String @id @default(cuid())
+  pageId String
+  actorId String
+  content Json
+  createdAt DateTime @default(now())
+  page CmsPage @relation("CmsPageRevisions", fields: [pageId], references: [id], onDelete: Restrict)
+  actor User @relation(fields: [actorId], references: [id])
+  publishedFor CmsPage? @relation("CmsPagePublishedRevision")
+  mediaReferences CmsPageMediaReference[]
+  @@index([pageId, createdAt])
+}
+
+model CmsPageMediaReference {
+  revisionId String
+  mediaId String @db.VarChar(43)
+  revision CmsPageRevision @relation(fields: [revisionId], references: [id], onDelete: Cascade)
+  @@id([mediaId, revisionId])
+  @@index([revisionId])
+}
+
+model WordpressPageSource {
+  sourceSite String @db.VarChar(190)
+  sourceId Int
+  sourceType String @db.VarChar(32)
+  sourceStatus String @db.VarChar(32)
+  sourceHash String @db.Char(64)
+  source Json
+  targetPageId String? @unique
+  targetPage CmsPage? @relation(fields: [targetPageId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
   @@id([sourceSite, sourceId])
 }
 
@@ -485,3 +673,7 @@ model ServiceNavigationItem {
   @@unique([location, sourceSite, sourceMenuItemId])
   @@index([location, groupId, visible, position, serviceId], map: "ServiceNavItem_location_group_visible_pos_svc_idx")
 }
+
+
+
+

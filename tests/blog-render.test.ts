@@ -94,12 +94,14 @@ test("full-size image markup avoids Tailwind's size-full utility", () => {
 test("Feature cards settings are validated and serialized for responsive rendering", () => {
   const section = createSection("feature-cards");
   assert.deepEqual(section.featureCards, {
+    display: "grid",
     desktopColumns: 3,
     phoneColumns: 1,
     imageShape: "square",
     imageFit: "cover",
   });
   section.featureCards = {
+    display: "carousel",
     desktopColumns: 4,
     phoneColumns: 2,
     imageShape: "portrait",
@@ -112,6 +114,8 @@ test("Feature cards settings are validated and serialized for responsive renderi
     sections: [section],
   });
   const html = renderBlog(content);
+  assert.match(html, /data-feature-display="carousel"/);
+  assert.match(html, /aria-roledescription="carousel"/);
   assert.match(html, /data-feature-desktop-columns="4"/);
   assert.match(html, /data-feature-phone-columns="2"/);
   assert.match(html, /data-feature-image-shape="portrait"/);
@@ -128,6 +132,8 @@ test("Feature cards settings are validated and serialized for responsive renderi
     }).success,
     false,
   );
+  const fiveCards = { ...content, sections: [{ ...section, columns: [...section.columns, { id: "card-five", blocks: [] }, { id: "card-six", blocks: [] }] }] };
+  assert.equal(blogContent.safeParse(fiveCards).success, true);
   assert.equal(
     blogContent.safeParse({
       ...content,
@@ -156,7 +162,7 @@ test("default post bindings are marked for a separate site article masthead", ()
   );
   assert.ok(
     html.includes(
-      '<figure class="blog-featured-image" data-blog-binding="featured-image">',
+      '<figure class="blog-image blog-featured-image image-size-full align-center" data-blog-binding="featured-image">',
     ),
   );
 });

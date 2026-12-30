@@ -21,7 +21,7 @@ import { isImageSource } from "../blog-posts/blog-image-source.ts";
 
 export type WordPressRow = Record<string, string | number | null>;
 
-type Attachment = { url: string; alt: string; title: string };
+export type WordPressAttachment = { url: string; alt: string; title: string };
 type AcfBlock = { name: string; data: Prisma.JsonObject; innerHtml: string };
 export type WordPressSourceRecord = {
   post: WordPressRow;
@@ -163,7 +163,7 @@ export function parseAcfBlocks(source: string): AcfBlock[] {
 
 function sourceUrl(
   value: unknown,
-  attachments: Map<number, Attachment>,
+  attachments: Map<number, WordPressAttachment>,
 ): string {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const item = value as Record<string, unknown>;
@@ -194,7 +194,7 @@ function normalizeSourceUrl(value: string) {
   }
 }
 
-function imageAlt(value: unknown, attachments: Map<number, Attachment>) {
+function imageAlt(value: unknown, attachments: Map<number, WordPressAttachment>) {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const item = value as Record<string, unknown>;
     if (typeof item.alt === "string") return item.alt.slice(0, 300);
@@ -207,7 +207,7 @@ function imageAlt(value: unknown, attachments: Map<number, Attachment>) {
 
 function imageBlocksFromHtml(
   html: string,
-  attachments: Map<number, Attachment>,
+  attachments: Map<number, WordPressAttachment>,
 ): BlogBlock[] {
   const found: BlogBlock[] = [];
   const pending = [...parseDocument(html).children];
@@ -231,7 +231,7 @@ function contentBlocks(
   value: unknown,
   key: string,
   blockName: string,
-  attachments: Map<number, Attachment>,
+  attachments: Map<number, WordPressAttachment>,
   unmapped: ReviewField[],
   depth = 0,
 ): BlogBlock[] {
@@ -568,7 +568,7 @@ function processSections(
 
 function imageCardSections(
   block: AcfBlock,
-  attachments: Map<number, Attachment>,
+  attachments: Map<number, WordPressAttachment>,
   unmapped: ReviewField[],
 ): BlogSection[] | null {
   const industryCount = sourceCount(block.data.add_section, 40);
@@ -788,8 +788,11 @@ function imageCardSections(
   return null;
 }
 
-function attachmentMap(posts: WordPressRow[], metadata: WordPressRow[]) {
-  const map = new Map<number, Attachment>();
+export function wordPressAttachmentMap(
+  posts: WordPressRow[],
+  metadata: WordPressRow[],
+) {
+  const map = new Map<number, WordPressAttachment>();
   const metadataByPost = new Map<number, WordPressRow[]>();
   for (const item of metadata) {
     const id = num(item.post_id);
@@ -831,7 +834,7 @@ function seoValue(metadata: WordPressRow[], key: string) {
 
 export function convertWordPressService(
   record: WordPressSourceRecord,
-  attachments: Map<number, Attachment>,
+  attachments: Map<number, WordPressAttachment>,
 ): ConvertedSource {
   const post = record.post,
     metadata = record.meta;
@@ -1384,7 +1387,7 @@ export async function importWordPressServices(
   const site = input.sourceSite.trim().toLowerCase();
   if (!/^[a-z0-9.-]{1,190}$/.test(site))
     throw new AccessError(m.validation, 400, "SERVICE_IMPORT_SOURCE_INVALID");
-  const attachments = attachmentMap(input.posts, input.postMeta);
+  const attachments = wordPressAttachmentMap(input.posts, input.postMeta);
   const servicePosts = input.records.map((record) => ({
     ...record,
     termIds: postTerms(input, num(record.post.ID)),
@@ -1914,7 +1917,7 @@ export async function importWordPressServices(
 }
 
 export function previewWordPressServices(input: WordPressImportInput) {
-  const attachments = attachmentMap(input.posts, input.postMeta);
+  const attachments = wordPressAttachmentMap(input.posts, input.postMeta);
   const records = input.records.map((record) => ({
     ...record,
     termIds: postTerms(input, num(record.post.ID)),
@@ -1968,5 +1971,5 @@ export function sourceAttachmentCount(
   posts: WordPressRow[],
   metadata: WordPressRow[],
 ) {
-  return attachmentMap(posts, metadata).size;
+  return wordPressAttachmentMap(posts, metadata).size;
 }

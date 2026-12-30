@@ -35,6 +35,12 @@ export const blogMessages = {
     "This post contains unsupported content. Nothing has been removed or saved.",
   imageAlt: "Describe the image (up to 300 characters).",
   authorRequired: "Enter an author byline (up to 120 characters).",
+  authorNameRequired: "Enter an author name (up to 120 characters).",
+  authorEmailInvalid: "Enter a valid author email address.",
+  authorEmailTaken: "An author already uses this email address.",
+  authorPhotoInvalid: "Use an HTTPS photo URL or a local path starting with one slash.",
+  authorBioInvalid: "Keep the author bio under 4,000 characters.",
+  authorMissing: "The selected author is unavailable. Choose an author again.",
   previewFailed: "Preview could not be prepared. Your draft has been retained.",
   editorLoading: "Loading editor…",
   editorFailed:

@@ -28,8 +28,15 @@ const tick = async () => {
 };
 const scheduler = setInterval(() => void tick(), 15000);
 scheduler.unref();
-server.on("error", () => {
-  console.error("TheFinch API could not start.");
+server.on("error", (error: NodeJS.ErrnoException) => {
+  console.error(
+    JSON.stringify({
+      service: "thefinch-api",
+      event: "start_failed",
+      code: error.code ?? "UNKNOWN",
+      syscall: error.syscall ?? "listen",
+    }),
+  );
   process.exitCode = 1;
 });
 server.listen(port, process.env.API_HOST ?? "127.0.0.1", () => {

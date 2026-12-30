@@ -231,12 +231,23 @@ const legacyBlock = z.discriminatedUnion("type", [
 ]);
 const animation = z
   .object({
-    preset: z.enum(["none", "fade-up", "fade-in", "slide-left", "slide-right", "scale-in"]),
+    preset: z.enum([
+      "none",
+      "fade-up",
+      "fade-in",
+      "slide-left",
+      "slide-right",
+      "scale-in",
+    ]),
     delay: z.number().int().min(0).max(2000).optional(),
     once: z.boolean().optional(),
   })
   .strict();
-const leaf = { id, hidden: z.boolean().optional(), animation: animation.optional() };
+const leaf = {
+  id,
+  hidden: z.boolean().optional(),
+  animation: animation.optional(),
+};
 export const blogBlock = z.discriminatedUnion("type", [
   paragraph
     .extend(leaf)
@@ -376,6 +387,7 @@ export const sectionColumns = (layout: string) =>
           : 1;
 const featureCardsOptions = z
   .object({
+    display: z.enum(["grid", "carousel"]).default("grid"),
     desktopColumns: z.number().int().min(2).max(4),
     phoneColumns: z.number().int().min(1).max(2),
     imageShape: z.enum(["square", "landscape", "portrait"]),
@@ -437,7 +449,7 @@ export const blogSection = z
     columns: z
       .array(z.object({ id, blocks: z.array(blogBlock).max(300) }).strict())
       .min(1)
-      .max(5),
+      .max(40),
   })
   .strict();
 export const categoryReference = z
@@ -455,6 +467,17 @@ const metadata = z.object({
     .regex(/^(?:[a-z0-9]+(?:-[a-z0-9]+)*)?$/, m.slugInvalid),
   excerpt: z.string().max(600),
   author: z.string().max(120, m.authorRequired),
+  authorId: z.string().min(1).max(40).nullable().default(null),
+  authorProfile: z
+    .object({
+      id: z.string().min(1).max(40),
+      name: z.string().max(120),
+      photoUrl: z.string().max(1000).nullable(),
+      bio: z.string().max(4000),
+    })
+    .strict()
+    .nullable()
+    .default(null),
   featuredImage: z.union([image, z.null()]),
   seoTitle: z.string().max(200),
   metaDescription: z.string().max(320),
@@ -470,6 +493,7 @@ const metadata = z.object({
   twitterImage: z.union([socialImage, z.null()]).optional(),
   customSchemaJson: z.string().max(20000).optional(),
   customSchemaEnabled: z.boolean().optional(),
+  puck: z.json().optional(),
   sidebarOverride: blogSidebar.optional(),
   categories: z.array(categoryReference).max(20).default([]),
   tags: z.array(z.string().trim().min(1).max(50)).max(30).default([]),
@@ -497,6 +521,108 @@ const metadata = z.object({
     .strict()
     .optional(),
 });
+export const pageContent = metadata
+  .omit({
+    slug: true,
+    author: true,
+    authorId: true,
+    authorProfile: true,
+    sidebarOverride: true,
+    categories: true,
+    tags: true,
+  })
+  .extend({
+    schemaVersion: z.literal(2),
+    sections: z.array(blogSection).max(40),
+  })
+  .strict()
+  .superRefine((content, context) => contentStructureIssues(content, context));
+export type PageContent = z.infer<typeof pageContent>;
+
+function contentStructureIssues(
+  content: {
+    sections: BlogSection[];
+    customSchemaEnabled?: boolean;
+    customSchemaJson?: string;
+  },
+  context: z.RefinementCtx,
+) {
+  const ids = new Set<string>(),
+    anchors = new Set<string>();
+  let count = 0;
+  for (const section of content.sections) {
+    if (section.shared && section.id.length > 64)
+      context.addIssue({
+        code: "custom",
+        path: ["sections"],
+        message: m.sectionInvalid,
+      });
+    for (const value of [
+      section.id,
+      ...section.columns.flatMap((column) => [
+        column.id,
+        ...column.blocks.map((block) => block.id),
+      ]),
+    ]) {
+      if (ids.has(value))
+        context.addIssue({
+          code: "custom",
+          path: ["sections"],
+          message: m.sectionInvalid,
+        });
+      ids.add(value);
+    }
+    if (section.anchor && anchors.has(section.anchor))
+      context.addIssue({
+        code: "custom",
+        path: ["sections"],
+        message: m.sectionInvalid,
+      });
+    if (section.anchor) anchors.add(section.anchor);
+    const expected = sectionColumns(section.layout);
+    if (section.layout === "feature-cards" ? section.columns.length > 40 : section.columns.length !== expected)
+      context.addIssue({
+        code: "custom",
+        path: ["sections"],
+        message: m.sectionInvalid,
+      });
+    if (section.layout !== "feature-cards" && section.featureCards)
+      context.addIssue({
+        code: "custom",
+        path: ["sections"],
+        message: m.sectionInvalid,
+      });
+    count += section.columns.reduce(
+      (sum, column) => sum + column.blocks.length,
+      0,
+    );
+    if (
+      section.columns.some((column) =>
+        column.blocks.some((block) => block.type === "binding"),
+      )
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["sections"],
+        message: m.sectionInvalid,
+      });
+  }
+  if (count > 300)
+    context.addIssue({
+      code: "custom",
+      path: ["sections"],
+      message: m.contentInvalid,
+    });
+  if (
+    content.customSchemaEnabled &&
+    !validCustomSchemaJson(content.customSchemaJson ?? "")
+  )
+    context.addIssue({
+      code: "custom",
+      path: ["customSchemaJson"],
+      message: m.schemaJsonInvalid,
+    });
+}
 export const versionedBlogContent = metadata
   .extend({
     schemaVersion: z.literal(2),
@@ -504,72 +630,7 @@ export const versionedBlogContent = metadata
   })
   .strict()
   .superRefine((content, context) => {
-    const ids = new Set<string>(),
-      anchors = new Set<string>();
-    let count = 0;
-    for (const section of content.sections) {
-      if (section.shared && section.id.length > 64)
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: m.sectionInvalid,
-        });
-      for (const value of [
-        section.id,
-        ...section.columns.flatMap((column) => [
-          column.id,
-          ...column.blocks.map((block) => block.id),
-        ]),
-      ]) {
-        if (ids.has(value))
-          context.addIssue({
-            code: "custom",
-            path: ["sections"],
-            message: m.sectionInvalid,
-          });
-        ids.add(value);
-      }
-      if (section.anchor && anchors.has(section.anchor))
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: m.sectionInvalid,
-        });
-      if (section.anchor) anchors.add(section.anchor);
-      const expected = sectionColumns(section.layout);
-      if (section.columns.length !== expected)
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: m.sectionInvalid,
-        });
-      if (section.layout !== "feature-cards" && section.featureCards)
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: m.sectionInvalid,
-        });
-      count += section.columns.reduce(
-        (sum, column) => sum + column.blocks.length,
-        0,
-      );
-      if (
-        section.columns.some((column) =>
-          column.blocks.some((block) => block.type === "binding"),
-        )
-      )
-        context.addIssue({
-          code: "custom",
-          path: ["sections"],
-          message: m.sectionInvalid,
-        });
-    }
-    if (count > 300)
-      context.addIssue({
-        code: "custom",
-        path: ["sections"],
-        message: m.contentInvalid,
-      });
+    contentStructureIssues(content, context);
     if (
       new Set(content.categories.map((category) => category.id)).size !==
       content.categories.length
@@ -578,15 +639,6 @@ export const versionedBlogContent = metadata
         code: "custom",
         path: ["categories"],
         message: m.categoryMissing,
-      });
-    if (
-      content.customSchemaEnabled &&
-      !validCustomSchemaJson(content.customSchemaJson ?? "")
-    )
-      context.addIssue({
-        code: "custom",
-        path: ["customSchemaJson"],
-        message: m.schemaJsonInvalid,
       });
   });
 const legacyContent = metadata

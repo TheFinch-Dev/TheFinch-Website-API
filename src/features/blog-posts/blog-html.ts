@@ -1,7 +1,7 @@
 import sanitize from "sanitize-html";
 import { parseDocument } from "htmlparser2";
 import { safeTextLink } from "./blog-validation.ts";
-import { blogMedia } from "./blog-media.ts";
+import { isImageSource } from "./blog-image-source.ts";
 import { AccessError } from "../../lib/errors.ts";
 import { messages } from "../../lib/messages.ts";
 
@@ -81,7 +81,7 @@ export function sanitizeCustomHtml(input: string) {
           !(
             {
               a: ["href", "rel"],
-              img: ["src", "alt"],
+              img: ["src", "alt", "style"],
               td: ["colspan", "rowspan"],
               th: ["colspan", "rowspan", "scope"],
               ol: ["start"],
@@ -97,13 +97,20 @@ export function sanitizeCustomHtml(input: string) {
     allowedTags: approvedHtmlTags,
     allowedAttributes: {
       a: ["href", "rel"],
-      img: ["src", "alt"],
+      img: ["src", "alt", "style"],
       td: ["colspan", "rowspan"],
       th: ["colspan", "rowspan", "scope"],
       ol: ["start"],
       details: ["open"],
     },
     allowedSchemes: ["https", "mailto"],
+    allowedStyles: {
+      img: {
+        width: [/^(?:auto|\d+(?:\.\d+)?(?:px|%))$/],
+        height: [/^(?:auto|\d+(?:\.\d+)?(?:px|%))$/],
+        "max-width": [/^\d+(?:\.\d+)?px$/],
+      },
+    },
     allowProtocolRelative: false,
     nonTextTags: [
       "script",
@@ -151,7 +158,7 @@ export function sanitizeCustomHtml(input: string) {
     exclusiveFilter: (frame) => {
       if (
         frame.tag === "img" &&
-        !blogMedia.some((media) => media.src === frame.attribs.src)
+        !isImageSource(frame.attribs.src ?? "")
       ) {
         removed = true;
         return true;

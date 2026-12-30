@@ -56,5 +56,15 @@ export async function publicMedia(mediaId: string) {
   const visible = await db.$queryRaw<{ id: string }[]>`
     SELECT p.id FROM BlogMediaReference ref JOIN BlogPost p ON p.publishedRevisionId = ref.revisionId
     WHERE ref.mediaId = ${mediaId} AND p.trashedAt IS NULL LIMIT 1`;
-  return visible.length > 0;
+  if (visible.length) return true;
+  const authorPhoto = await db.blogPost.findFirst({
+    where: { trashedAt: null, publishedRevisionId: { not: null }, author: { is: { photoUrl: `/blog-media/${mediaId}` } } },
+    select: { id: true },
+  });
+  if (authorPhoto) return true;
+  const publishedPage = await db.$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM CmsPageMediaReference ref
+    JOIN CmsPage p ON p.publishedRevisionId = ref.revisionId
+    WHERE ref.mediaId = ${mediaId} LIMIT 1`;
+  return publishedPage.length > 0;
 }

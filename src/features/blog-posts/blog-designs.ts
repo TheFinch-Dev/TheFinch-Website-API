@@ -41,7 +41,7 @@ export async function resolveBlogContent(
   input: BlogContent,
   mode: SourceMode,
   proposed?: { id: string; document: DesignDocument },
-) {
+): Promise<BlogContent> {
   const { theme: _theme, ...content } = input;
   const cache = new Map<
     string,
@@ -91,8 +91,20 @@ export async function resolveBlogContent(
     (proposed?.document.kind === "TEMPLATE" && proposed.document.makeDefault
       ? proposed.id
       : defaultRecord?.id);
-  if (!templateId)
-    throw new AccessError(m.designMissing, 409, "DEFAULT_TEMPLATE_MISSING");
+  // Blog pages no longer depend on the retired shared-design editor.  Posts
+  // without an explicitly selected template render their own sections via the
+  // built-in safe Blog renderer instead of becoming unreadable after a CMS
+  // reset.
+  if (!templateId) {
+    const sections = await Promise.all(
+      content.sections.map(async (section) => {
+        if (section.shared?.mode !== "inherit") return section;
+        const source = await document(section.shared.designId, "SECTION");
+        return materializeShared(section, source.value.sections[0]);
+      }),
+    );
+    return { ...content, sections };
+  }
   const template = await document(templateId, "TEMPLATE");
   const sidebarId =
     proposed?.document.kind === "TEMPLATE" && proposed.document.makeDefault

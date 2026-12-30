@@ -1,0 +1,2 @@
+ALTER TABLE `Lead`
+  ADD COLUMN `analyticsConsent` BOOLEAN NOT NULL DEFAULT false;

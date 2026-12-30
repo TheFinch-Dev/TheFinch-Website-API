@@ -14,3 +14,9 @@ export function appUrl() {
     throw new Error("HTTPS required outside localhost");
   return url.origin;
 }
+export function publicSiteOrigin() {
+  const url = new URL(process.env.PUBLIC_SITE_URL ?? "http://localhost:7004");
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(url.hostname))
+    throw new Error("HTTPS required outside localhost");
+  return url.origin;
+}

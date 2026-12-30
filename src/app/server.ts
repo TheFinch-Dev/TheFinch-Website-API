@@ -1,10 +1,12 @@
 import { messages as apiMessages } from "../lib/messages.ts";
-import { readMedia } from "../features/blog-posts/blog-media-store.ts";
+import { readMedia, readMediaBySourcePath } from "../features/blog-posts/blog-media-store.ts";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { failure, logFailure } from "../lib/api-response.ts";
 import { publicBlog } from "../features/blog-posts/service.ts";
+import { publicPage } from "../features/pages/service.ts";
+import { publicForm, submitPublicInquiry } from "../features/forms/service.ts";
 import { messages } from "../lib/messages.ts";
 import { readAccess } from "../lib/access.ts";
 import { sessionUserId, authSessionCookie } from "../lib/session.ts";
@@ -19,8 +21,12 @@ import {
 import { readJsonBody } from "../lib/json-body.ts";
 import { securityHistory } from "../lib/security-history.ts";
 import { changeOwnPassword, updateOwnProfile } from "../lib/profile.ts";
-import { readOwnAvatar, removeOwnAvatar, uploadOwnAvatar } from "../lib/profile-avatar.ts";
-import { appUrl } from "../lib/mail.ts";
+import {
+  readOwnAvatar,
+  removeOwnAvatar,
+  uploadOwnAvatar,
+} from "../lib/profile-avatar.ts";
+import { appUrl, publicSiteOrigin } from "../lib/mail.ts";
 
 import { routeFeature } from "./router.ts";
 import { authRequest, sessionDetails } from "./auth-router.ts";
@@ -44,6 +50,7 @@ export function createApiServer() {
       };
       let raw: Response | undefined;
       let rawBytes: Buffer | undefined;
+      let publicFormOrigin: string | undefined;
       try {
         const url = new URL(request.url ?? "/", "http://thefinch-api.internal");
         if (url.pathname.startsWith("/v1/auth/")) {
@@ -63,27 +70,63 @@ export function createApiServer() {
           status = 200;
         } else if (url.pathname === "/v1/profile/avatar") {
           route = "/v1/profile/avatar";
-          const token = request.headers.cookie?.split(";").map((value) => value.trim()).find((value) => value.startsWith(`${authSessionCookie().name}=`))?.slice(authSessionCookie().name.length + 1);
+          const token = request.headers.cookie
+            ?.split(";")
+            .map((value) => value.trim())
+            .find((value) => value.startsWith(`${authSessionCookie().name}=`))
+            ?.slice(authSessionCookie().name.length + 1);
           const userId = (actorId = await sessionUserId(token));
-          if (request.method === "GET") { raw = await readOwnAvatar(userId); status = raw.status; }
-          else {
-            if (request.headers.origin !== appUrl()) throw new AccessError(apiMessages.originDenied, 403);
-            if (request.method === "PUT") body = await uploadOwnAvatar(userId, await readJsonBody(request.iterator({ destroyOnReturn: false }), request.headers["content-type"], 2_800_000));
-            else if (request.method === "DELETE") body = await removeOwnAvatar(userId);
-            else { response.setHeader("Allow", "GET, PUT, DELETE"); throw new AccessError(messages.method, 405); }
+          if (request.method === "GET") {
+            raw = await readOwnAvatar(userId);
+            status = raw.status;
+          } else {
+            if (request.headers.origin !== appUrl())
+              throw new AccessError(apiMessages.originDenied, 403);
+            if (request.method === "PUT")
+              body = await uploadOwnAvatar(
+                userId,
+                await readJsonBody(
+                  request.iterator({ destroyOnReturn: false }),
+                  request.headers["content-type"],
+                  2_800_000,
+                ),
+              );
+            else if (request.method === "DELETE")
+              body = await removeOwnAvatar(userId);
+            else {
+              response.setHeader("Allow", "GET, PUT, DELETE");
+              throw new AccessError(messages.method, 405);
+            }
             status = 200;
           }
-        } else if (url.pathname === "/v1/profile" || url.pathname === "/v1/profile/password") {
-          route = url.pathname === "/v1/profile/password" ? "/v1/profile/password" : "/v1/profile";
+        } else if (
+          url.pathname === "/v1/profile" ||
+          url.pathname === "/v1/profile/password"
+        ) {
+          route =
+            url.pathname === "/v1/profile/password"
+              ? "/v1/profile/password"
+              : "/v1/profile";
           if (request.method !== "PUT") {
             response.setHeader("Allow", "PUT");
             throw new AccessError(messages.method, 405);
           }
-          if (request.headers.origin !== appUrl()) throw new AccessError(apiMessages.originDenied, 403);
-          const token = request.headers.cookie?.split(";").map((value) => value.trim()).find((value) => value.startsWith(`${authSessionCookie().name}=`))?.slice(authSessionCookie().name.length + 1);
+          if (request.headers.origin !== appUrl())
+            throw new AccessError(apiMessages.originDenied, 403);
+          const token = request.headers.cookie
+            ?.split(";")
+            .map((value) => value.trim())
+            .find((value) => value.startsWith(`${authSessionCookie().name}=`))
+            ?.slice(authSessionCookie().name.length + 1);
           const userId = (actorId = await sessionUserId(token));
-          const input = await readJsonBody(request.iterator({ destroyOnReturn: false }), request.headers["content-type"]);
-          body = url.pathname === "/v1/profile/password" ? await changeOwnPassword(userId, input) : await updateOwnProfile(userId, input);
+          const input = await readJsonBody(
+            request.iterator({ destroyOnReturn: false }),
+            request.headers["content-type"],
+          );
+          body =
+            url.pathname === "/v1/profile/password"
+              ? await changeOwnPassword(userId, input)
+              : await updateOwnProfile(userId, input);
           status = 200;
         } else if (
           url.pathname === "/v1/admin" ||
@@ -101,6 +144,43 @@ export function createApiServer() {
             (actorId = await sessionUserId(token)),
           );
           status = raw.status;
+        } else if (/^\/v1\/public-form\/[a-z0-9-]+$/.test(url.pathname)) {
+          route = "/v1/public-form/:slug";
+          const formSlug = url.pathname.slice("/v1/public-form/".length);
+          if (request.method === "OPTIONS") {
+            const origin = request.headers.origin;
+            if (!origin || origin !== publicSiteOrigin()) throw new AccessError(apiMessages.originDenied, 403);
+            publicFormOrigin = origin;
+            response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+            response.setHeader("Access-Control-Max-Age", "600");
+            raw = new Response(null, { status: 204 });
+            status = 204;
+          } else if (request.method === "GET") {
+            const origin = request.headers.origin;
+            if (origin && origin !== publicSiteOrigin()) throw new AccessError(apiMessages.originDenied, 403);
+            if (origin) publicFormOrigin = origin;
+            body = await publicForm(formSlug);
+            status = 200;
+          } else if (request.method === "POST") {
+            const origin = request.headers.origin;
+            if (!origin || origin !== publicSiteOrigin())
+              throw new AccessError(apiMessages.originDenied, 403);
+            publicFormOrigin = origin;
+            body = await submitPublicInquiry(
+              formSlug,
+              await readJsonBody(
+                request.iterator({ destroyOnReturn: false }),
+                request.headers["content-type"],
+                1_050_000,
+              ),
+              request.socket.remoteAddress ?? "unknown",
+            );
+            status = 202;
+          } else {
+            response.setHeader("Allow", "GET, POST");
+            throw new AccessError(messages.method, 405);
+          }
         } else if (url.pathname === "/v1/invitations/preview") {
           route = "/v1/invitations/preview";
           if (request.method !== "GET")
@@ -112,7 +192,9 @@ export function createApiServer() {
           raw = await invitationAcceptRoute(request);
           status = raw.status;
         } else if (url.pathname.startsWith("/v1/blog-media/")) {
-          route = "/v1/blog-media/:id";
+          route = url.pathname.startsWith("/v1/blog-media/source/")
+            ? "/v1/blog-media/source/:path"
+            : "/v1/blog-media/:id";
           if (request.method !== "GET")
             throw new AccessError(messages.method, 405);
           const token = request.headers.cookie
@@ -120,18 +202,28 @@ export function createApiServer() {
             .map((value) => value.trim())
             .find((value) => value.startsWith(authSessionCookie().name + "="))
             ?.slice(authSessionCookie().name.length + 1);
-          raw = await readMedia(
-            url.pathname.slice("/v1/blog-media/".length),
-            token,
-          );
+          const sourcePrefix = "/v1/blog-media/source/";
+          raw = url.pathname.startsWith(sourcePrefix)
+            ? await readMediaBySourcePath(decodeURIComponent(url.pathname.slice(sourcePrefix.length)), token)
+            : await readMedia(url.pathname.slice("/v1/blog-media/".length), token);
           status = raw.status;
         } else if (
           url.pathname === "/v1/blog" ||
           url.pathname.startsWith("/v1/blog/") ||
+          url.pathname === "/v1/pages" ||
+          url.pathname.startsWith("/v1/pages/") ||
           url.pathname === "/v1/services" ||
-          url.pathname.startsWith("/v1/services/")
+          url.pathname.startsWith("/v1/services/") ||
+          url.pathname === "/v1/forms" ||
+          url.pathname.startsWith("/v1/forms/")
         ) {
-          route = "/v1/blog/:resource";
+          route = url.pathname.startsWith("/v1/forms")
+            ? "/v1/forms/:resource"
+            : url.pathname.startsWith("/v1/pages")
+              ? "/v1/pages/:resource"
+              : url.pathname.startsWith("/v1/services")
+                ? "/v1/services/:resource"
+                : "/v1/blog/:resource";
           const token = request.headers.cookie
             ?.split(";")
             .map((value) => value.trim())
@@ -143,25 +235,38 @@ export function createApiServer() {
             (actorId = await sessionUserId(token)),
           );
           if (!result) throw new AccessError(messages.notFound, 404);
-          body = result.body;
-          status = result.status;
+          if (result.body instanceof Response) {
+            raw = result.body;
+            status = raw.status;
+          } else {
+            body = result.body;
+            status = result.status;
+          }
         } else {
           const match =
-            /^\/v1\/(access|leads|security-history|public-blog)(?:\/([^/]+))?$/.exec(
+            /^\/v1\/(access|leads|security-history|public-blog|public-page)(?:\/([^/]+))?$/.exec(
               url.pathname,
             );
           if (!match) throw new AccessError(messages.notFound, 404);
           route = "/v1/" + match[1] + (match[2] ? "/:id" : "");
-          if (match[1] === "public-blog") {
+          if (match[1] === "public-blog" || match[1] === "public-page") {
             if (request.method !== "GET")
               throw new AccessError(messages.method, 405);
-            const page = z.coerce
-              .number()
-              .int()
-              .min(1)
-              .max(10000)
-              .parse(url.searchParams.get("page") ?? 1);
-            body = await publicBlog(match[2], page);
+            body =
+              match[1] === "public-page"
+                ? await publicPage(url.searchParams.get("path") ?? "")
+                : await publicBlog(
+                    match[2],
+                    z.coerce
+                      .number()
+                      .int()
+                      .min(1)
+                      .max(10000)
+                      .parse(url.searchParams.get("page") ?? 1),
+                    z.string().trim().max(200).parse(url.searchParams.get("q") ?? ""),
+                    z.string().trim().max(200).parse(url.searchParams.get("category") ?? ""),
+                    z.coerce.number().int().min(1).max(25).parse(url.searchParams.get("pageSize") ?? 25),
+                  );
             status = 200;
           } else {
             if (
@@ -272,11 +377,17 @@ export function createApiServer() {
         "X-Request-Id": requestId,
         "Server-Timing": `api;dur=${durationMs}`,
       };
+      if (publicFormOrigin) {
+        headers["Access-Control-Allow-Origin"] = publicFormOrigin;
+        headers.Vary = "Origin";
+      }
       if (raw) {
         headers["Content-Type"] =
           raw.headers.get("content-type") ?? "application/json";
         const location = raw.headers.get("location");
         if (location) headers.Location = location;
+        const disposition = raw.headers.get("content-disposition");
+        if (disposition) headers["Content-Disposition"] = disposition;
         const referrer = raw.headers.get("referrer-policy");
         if (referrer) headers["Referrer-Policy"] = referrer;
         const cookies = raw.headers.getSetCookie();
@@ -304,3 +415,5 @@ export function createApiServer() {
     },
   );
 }
+
+

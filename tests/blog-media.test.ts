@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { db } from "../src/lib/db.ts";
 import { createApiServer } from "../src/app/server.ts";
-import { decodeImage } from "../src/features/blog-posts/blog-media-store.ts";
+import { decodeImage, mediaScope } from "../src/features/blog-posts/blog-media-store.ts";
 import { resetTestDatabase, seedTestRoles, testUser } from "./data.ts";
 import { sessionCookie } from "./sessions.ts";
 import {
@@ -102,6 +102,36 @@ test("media entry points enforce permission, origin, private drafts and publishe
     assert.equal(response.status, 201);
     const asset = await response.json();
     assert.match(asset.id, /^upload-/);
+    assert.equal(asset.title, "Test pixel");
+    assert.equal(asset.caption, "");
+    assert.equal(asset.description, "");
+    assert.equal(asset.bytes, Buffer.from(png, "base64").length);
+    const metadataResponse = await call(
+      "/blog/media/" + asset.id,
+      user.id,
+      {
+        title: "Test attachment",
+        alt: "A test pixel",
+        caption: "Test caption",
+        description: "Test description",
+        folder: "services",
+      },
+      "PUT",
+    );
+    assert.equal(metadataResponse.status, 200);
+    const savedMetadata = await metadataResponse.json();
+    assert.equal(savedMetadata.title, "Test attachment");
+    assert.equal(savedMetadata.alt, "A test pixel");
+    assert.equal(savedMetadata.caption, "Test caption");
+    assert.equal(savedMetadata.description, "Test description");
+    assert.equal(savedMetadata.folder, "services");
+    assert.equal(
+      (await call("/blog/media/" + asset.id, admin.id, { title: "Denied" }, "PUT")).status,
+      403,
+    );
+    const folderResults = await (await call("/blog/media?folder=services", user.id)).json();
+    assert.ok(folderResults.items.some((item: { id: string }) => item.id === asset.id));
+    assert.ok(folderResults.items.every((item: { folder: string }) => item.folder === "services"));
     const privateMedia = await call("/blog-media/" + asset.id);
     assert.equal(privateMedia.status, 401);
     assert.equal(
@@ -127,6 +157,40 @@ test("media entry points enforce permission, origin, private drafts and publishe
     });
     assert.equal(variantResponse.status, 201);
     const variant = await variantResponse.json();
+    assert.ok((await call("/blog/media", user.id)).ok);
+    await db.blogMediaAsset.update({
+      where: { scope_id: { scope: mediaScope(), id: asset.id } },
+      data: { metadata: {
+        ...asset,
+        source: {
+          system: "wordpress",
+          attachmentId: "attachment-test",
+          path: "2026/12/original.png",
+          variants: [{
+            name: "original-300x200.png",
+            path: "2026/12/original-300x200.png",
+            width: 300,
+            height: 200,
+            targetId: variant.id,
+          }],
+        },
+      } },
+    });
+    await db.blogMediaAsset.update({
+      where: { scope_id: { scope: mediaScope(), id: variant.id } },
+      data: { metadata: {
+        ...variant,
+        source: {
+          system: "wordpress",
+          attachmentId: "attachment-test",
+          path: "2026/12/original-300x200.png",
+          variants: [],
+        },
+      } },
+    });
+    const attachmentLibrary = await (await call("/blog/media", user.id)).json();
+    assert.equal(attachmentLibrary.total, 5);
+    assert.ok(!attachmentLibrary.items.some((item: { id: string }) => item.id === variant.id));
     assert.equal((await call("/blog-media/" + variant.id)).status, 401);
     const section = createSection("blank");
     section.columns[0].blocks = [

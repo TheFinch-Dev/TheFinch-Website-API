@@ -52,3 +52,17 @@ test("custom roles grant live permissions, audit changes and cannot be deleted w
     await db.$disconnect();
   }
 });
+
+test("CRM Manager receives the established CMS media permissions", async () => {
+  await resetTestDatabase();
+  await seedTestRoles();
+  try {
+    const manager = await testUser("CRM_MANAGER");
+    const permissions = (await readAccess(manager.id)).permissions;
+    assert.ok(permissions.includes("cms.blog.read"));
+    assert.ok(permissions.includes("cms.blog.edit"));
+  } finally {
+    await resetTestDatabase();
+    await db.$disconnect();
+  }
+});

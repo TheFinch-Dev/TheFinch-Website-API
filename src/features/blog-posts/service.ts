@@ -21,6 +21,7 @@ import { htmlWarnings, assertResolvedImages } from "./blog-import.ts";
 import { randomUUID } from "node:crypto";
 import { publishBlogContent } from "./blog-publication.ts";
 import { Prisma } from "../../generated/prisma/client.ts";
+import { publicArticle, publicSeo, publicText } from "./public-article.ts";
 
 const clearSchedule = {
   scheduledAt: null,
@@ -131,6 +132,12 @@ export async function saveBlogDraft(
         "content.categories": [m.categoryMissing],
       });
     content.categories = categories;
+    if (content.authorId) {
+      const author = await tx.blogAuthor.findUnique({ where: { id: content.authorId }, select: { id: true, name: true, photoUrl: true, bio: true } });
+      if (!author) throw new AccessError(m.authorMissing, 400, "AUTHOR_UNAVAILABLE", { "content.authorId": [m.authorMissing] });
+      content.author = author.name;
+      content.authorProfile = author;
+    } else content.authorProfile = null;
     content.tags = [
       ...new Map(content.tags.map((tag) => [tag.toLowerCase(), tag])).values(),
     ];
@@ -181,6 +188,7 @@ export async function saveBlogDraft(
             title: content.title,
             slug: content.slug,
             draft: content,
+            authorId: content.authorId,
             ...(draftChanged ? clearSchedule : {}),
             version: { increment: 1 },
           },
@@ -191,6 +199,7 @@ export async function saveBlogDraft(
             title: content.title,
             slug: content.slug,
             draft: content,
+            authorId: content.authorId,
             createdById: userId,
             position:
               ((await tx.blogPost.aggregate({ _max: { position: true } }))._max
@@ -312,6 +321,7 @@ export async function changeBlog(
         data: {
           draft: content,
           title: content.title,
+          authorId: content.authorId,
           ...clearSchedule,
           version: { increment: 1 },
         },
@@ -498,42 +508,47 @@ export async function createCategory(userId: string, raw: unknown) {
     return category;
   });
 }
-export async function publicBlog(slug?: string, page = 1) {
+export async function publicBlog(slug?: string, page = 1, query = "", category = "", pageSize = 25) {
   if (slug) {
-    const post = await db.blogPost.findFirst({
-      where: { slug, trashedAt: null, publishedRevisionId: { not: null } },
-      select: {
-        publishedRevision: { select: { content: true, createdAt: true } },
-      },
-    });
-    if (!post?.publishedRevision)
+    const [revision] = await db.$queryRaw<{ content: unknown; publishedAt: Date }[]>`
+      SELECT r.content, COALESCE(p.firstPublishedAt, r.createdAt) AS publishedAt FROM BlogPost p
+      JOIN BlogRevision r ON r.id = p.publishedRevisionId
+      WHERE p.trashedAt IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(r.content, '$.slug')) = ${slug}
+      LIMIT 1`;
+    if (!revision)
       throw new AccessError(m.notFound, 404, "BLOG_NOT_FOUND");
-    const content = blogContent.parse(post.publishedRevision.content);
+    const content = blogContent.parse(revision.content);
+    const html = renderBlog(content);
     return {
       content,
-      html: renderBlog(content),
-      publishedAt: post.publishedRevision.createdAt,
+      html,
+      presentation: { ...publicArticle(html), title: publicText(content.title), author: publicText(content.author), categories: content.categories.map(category => ({ ...category, name: publicText(category.name) })), seoTitle: publicSeo(content.seoTitle || content.title, content.title), metaDescription: publicSeo(content.metaDescription || content.excerpt, content.excerpt) },
+      publishedAt: revision.publishedAt,
     };
   }
-  const where = { trashedAt: null, publishedRevisionId: { not: null } };
-  const [posts, total] = await db.$transaction([
-    db.blogPost.findMany({
-      where,
-      select: { publishedRevision: { select: { content: true } } },
-      orderBy: [{ position: "asc" }, { id: "asc" }],
-      take: 25,
-      skip: (page - 1) * 25,
-    }),
-    db.blogPost.count({ where }),
+  const filters = [Prisma.sql`p.trashedAt IS NULL`];
+  if (query) {
+    const term = query.toLowerCase();
+    filters.push(Prisma.sql`(LOCATE(${term}, LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.content, '$.title')))) > 0 OR LOCATE(${term}, LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.content, '$.excerpt')))) > 0 OR LOCATE(${term}, LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.content, '$.author')))) > 0)`);
+  }
+  if (category) filters.push(Prisma.sql`JSON_CONTAINS(JSON_EXTRACT(r.content, '$.categories'), JSON_OBJECT('slug', ${category}))`);
+  const where = Prisma.join(filters, " AND ");
+  const [posts, counts, categoryRows] = await db.$transaction([
+    db.$queryRaw<{ content: unknown; publishedAt: Date }[]>(Prisma.sql`SELECT r.content, COALESCE(p.firstPublishedAt, r.createdAt) AS publishedAt FROM BlogPost p JOIN BlogRevision r ON r.id = p.publishedRevisionId WHERE ${where} ORDER BY publishedAt DESC, p.id ASC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`),
+    db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT COUNT(*) AS n FROM BlogPost p JOIN BlogRevision r ON r.id = p.publishedRevisionId WHERE ${where}`),
+    db.$queryRaw<{ content: unknown }[]>`SELECT r.content FROM BlogPost p JOIN BlogRevision r ON r.id = p.publishedRevisionId WHERE p.trashedAt IS NULL`,
   ]);
+  const categories = new Map<string, { id: string; name: string; slug: string }>();
+  for (const row of categoryRows) {
+    for (const item of blogContent.parse(row.content).categories) categories.set(item.slug, { ...item, name: publicText(item.name) });
+  }
   return {
     posts: posts.map((post) => {
-      const { title, slug, excerpt, featuredImage } = blogContent.parse(
-        post.publishedRevision!.content,
-      );
-      return { title, slug, excerpt, featuredImage };
+      const { title, slug, excerpt, featuredImage, author, categories } = blogContent.parse(post.content);
+      return { title: publicText(title), slug, excerpt: publicText(excerpt), featuredImage, author: publicText(author), categories: categories.map(category => ({ ...category, name: publicText(category.name) })), publishedAt: post.publishedAt };
     }),
-    total,
+    total: Number(counts[0].n),
     page,
+    categories: [...categories.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }

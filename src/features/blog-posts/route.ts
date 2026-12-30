@@ -1,4 +1,4 @@
-import { listMedia, uploadMedia } from "./blog-media-store.ts";
+import { listMedia, updateMediaMetadata, uploadMedia } from "./blog-media-store.ts";
 import type { IncomingMessage } from "node:http";
 import { AccessError } from "../../lib/errors.ts";
 import { messages } from "../../lib/messages.ts";
@@ -24,6 +24,7 @@ import {
 import { publicBlog } from "./service.ts";
 import { listTaxonomy, reorderPosts } from "./blog-management.ts";
 import { previewHtml, previewImport } from "./blog-import.ts";
+import { getAuthor, listAuthors, saveAuthor } from "./authors.ts";
 
 export async function blogRoute(
   request: IncomingMessage,
@@ -44,7 +45,7 @@ export async function blogRoute(
     throw new AccessError(messages.originDenied, 403);
   if (path.length === 1 && path[0] === "media") {
     if (request.method === "GET")
-      return { status: 200, body: await listMedia(userId) };
+      return { status: 200, body: await listMedia(userId, Object.fromEntries(url.searchParams)) };
     if (request.method === "POST") {
       if (request.headers.origin !== process.env.AUTH_URL)
         throw new AccessError(messages.originDenied, 403);
@@ -55,19 +56,28 @@ export async function blogRoute(
           await readJsonBody(
             request.iterator({ destroyOnReturn: false }),
             request.headers["content-type"],
-            3 * 1024 * 1024,
+            105 * 1024 * 1024,
           ),
         ),
       };
     }
     throw new AccessError(messages.method, 405);
   }
+  if (path.length === 2 && path[0] === "media" && request.method === "PUT")
+    return { status: 200, body: await updateMediaMetadata(userId, path[1], await readJsonBody(request.iterator({ destroyOnReturn: false }), request.headers["content-type"], 16384)) };
   const body = () =>
     readJsonBody(
       request.iterator({ destroyOnReturn: false }),
       request.headers["content-type"],
       262144,
     );
+  if (path[0] === "authors") {
+    if (request.method === "GET" && path.length === 1) return { status: 200, body: await listAuthors(userId, Object.fromEntries(url.searchParams)) };
+    if (request.method === "GET" && path.length === 2) return { status: 200, body: await getAuthor(userId, path[1]) };
+    if (request.method === "POST" && path.length === 1) return { status: 201, body: await saveAuthor(userId, undefined, await body()) };
+    if (request.method === "PUT" && path.length === 2) return { status: 200, body: await saveAuthor(userId, path[1], await body()) };
+    throw new AccessError(messages.method, 405);
+  }
   if (
     path.length === 1 &&
     path[0] === "html-preview" &&

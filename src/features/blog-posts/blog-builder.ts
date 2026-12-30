@@ -396,6 +396,7 @@ export function createSection(layout: BlogSection["layout"]): BlogSection {
     });
   if (layout === "feature-cards") {
     section.featureCards = {
+      display: "grid",
       desktopColumns: 3,
       phoneColumns: 1,
       imageShape: "square",
@@ -430,6 +431,8 @@ export function emptyBlog(): BlogContent {
     title: "",
     slug: "",
     author: "TheFinch",
+    authorId: null,
+    authorProfile: null,
     excerpt: "",
     featuredImage: null,
     seoTitle: "",
@@ -586,6 +589,7 @@ export function changeSectionLayout(
           featureCards:
             featureCards ??
             {
+              display: "grid" as const,
               desktopColumns: 3,
               phoneColumns: 1,
               imageShape: "square" as const,

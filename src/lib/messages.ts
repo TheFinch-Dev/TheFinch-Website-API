@@ -1,7 +1,7 @@
 import { blogMessages } from "../features/blog-posts/messages.ts";
 export const messages = {
   originDenied: "Request origin denied.",
-  imageUploadInvalid: "Choose a valid PNG, JPEG or WebP image up to 2 MB.",
+  imageUploadInvalid: "Choose a valid PNG, JPEG or WebP image up to 20 MB.",
   imageGalleryFull: "The local gallery is full. Contact your administrator.",
   requestFailed: "The request failed. Please try again.",
   unavailable: "The API is unavailable. Please try again.",
@@ -9,6 +9,7 @@ export const messages = {
   notFound: "The requested record was not found.",
   method: "Method not allowed.",
   conflict: "This record changed. Reload it before continuing.",
+  formReviewRequired: "Review all source behavior before publishing this form.",
   duplicate: "This record already exists.",
   saved: "Saved successfully.",
   routeNotFound: "Not found.",
@@ -55,8 +56,10 @@ export const messages = {
   leadAccessDenied: "Lead access denied.",
   submissionConflict:
     "This submission ID was already used for different inquiry data.",
+  analyticsSessionConsentRequired: "An analytics session ID requires analytics consent.",
   leadVersionConflict:
     "This lead changed since you opened it. Reload the lead before saving again.",
   rateLimitExceeded: "Too many requests. Please try again later.",
   ...blogMessages,
 } as const;
+

@@ -41,11 +41,11 @@ test("Custom HTML preserves approved tables and strips executable markup, CSS an
   );
   assert.ok(result.html.includes('href="https://example.com/path"'));
   assert.equal(sanitizeCustomHtml(result.html).html, result.html);
-  assert.ok(
-    !sanitizeCustomHtml(
-      '<img src="https://untrusted.example/private.png" onerror="alert(1)">',
-    ).html.includes("<img"),
+  const externalImage = sanitizeCustomHtml(
+    '<img src="https://images.example.com/chart.png" alt="Chart" onerror="alert(1)" style="width:100%;height:auto;max-width:1000px">',
   );
+  assert.ok(externalImage.html.includes('<img src="https://images.example.com/chart.png" alt="Chart"'));
+  assert.ok(!/onerror/i.test(externalImage.html));
 });
 test("imports preview titles, editable blocks and unresolved media without executing or discarding structured tables", () => {
   const result = convertArticle({
