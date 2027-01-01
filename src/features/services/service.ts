@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { publishedServiceMetadata } from "./published-metadata.ts";
 import type { Prisma } from "../../generated/prisma/client.ts";
 import { db } from "../../lib/db.ts";
 import {
@@ -24,6 +25,7 @@ const serviceListQuery = z
     q: z.string().trim().max(100).default(""),
     type: z.string().max(40).default(""),
     status: z.enum(["all", "draft", "published"]).default("all"),
+    view: z.literal("picker").optional(),
     menu: z.enum(["all", "visible", "hidden"]).default("all"),
     listing: z.enum(["all", "visible", "hidden"]).default("all"),
     page: z.coerce.number().int().min(1).max(10000).default(1),
@@ -90,8 +92,8 @@ export async function listServices(userId: string, rawQuery: unknown = {}) {
       { title: { contains: query.q } },
       { slug: { contains: query.q } },
     ];
-  if (query.status === "published") where.publishedRevisionId = { not: null };
-  if (query.status === "draft") where.publishedRevisionId = null;
+  if (query.view === "picker" || query.status === "published") where.publishedRevisionId = { not: null };
+  else if (query.status === "draft") where.publishedRevisionId = null;
   if (query.type) where.serviceTypes = { some: { serviceTypeId: query.type } };
   if (query.menu === "visible")
     where.navigationItems = {
@@ -132,6 +134,16 @@ export async function listServices(userId: string, rawQuery: unknown = {}) {
       take: 25,
     }),
   ]);
+  if (query.view === "picker") {
+    const published = await publishedServiceMetadata(items);
+    return {
+      items: items.flatMap(item => {
+        const metadata = published.get(item.id);
+        return metadata ? [{ id: item.id, ...metadata, serviceTypes: item.serviceTypes.map(t => t.serviceType) }] : [];
+      }),
+      total, page: query.page, pageSize: 25,
+    };
+  }
   return {
     items: items.map((item) => ({
       id: item.id,

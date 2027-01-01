@@ -11,8 +11,8 @@ import { sessionCookie } from "./sessions";
 test("Blog Trash and scheduled publication through the API", async () => {
   await resetTestDatabase();
   await seedTestRoles();
-  const editor = await testUser("CMS_EDITOR"),
-    publisher = await testUser("CMS_PUBLISHER");
+  const editor = await testUser("CMS_MANAGER"),
+    publisher = await testUser("SUPER_ADMIN");
   const server = createApiServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -178,6 +178,7 @@ test("Blog Trash and scheduled publication through the API", async () => {
           editor.id,
           {
             version: post.version,
+            confirmScheduleCancellation: true,
             content: { ...content, title: "Edited draft" },
           },
           "PUT",
@@ -249,6 +250,7 @@ test("Blog Trash and scheduled publication through the API", async () => {
           editor.id,
           {
             version: post.version,
+            confirmScheduleCancellation: true,
             content: { ...content, title: "Later draft" },
           },
           "PUT",
@@ -275,7 +277,7 @@ test("Blog Trash and scheduled publication through the API", async () => {
     await db.rolePermission.delete({
       where: {
         roleKey_permissionKey: {
-          roleKey: "CMS_PUBLISHER",
+          roleKey: "SUPER_ADMIN",
           permissionKey: "cms.blog.publish",
         },
       },

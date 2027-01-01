@@ -44,6 +44,7 @@ const summary = {
   slug: true,
   version: true,
   updatedAt: true,
+  scheduledAt: true,
   publishedRevisionId: true,
   firstPublishedAt: true,
 } as const;
@@ -68,7 +69,7 @@ export async function getBlog(userId: string, id: string) {
     blogContent.parse(post.draft),
     "draft",
   );
-  const { scheduledContent: _scheduledContent, ...visiblePost } = post;
+  const { scheduledContent: _scheduledContent, creationKey: _creationKey, ...visiblePost } = post;
   return {
     ...visiblePost,
     draft: content,
@@ -110,7 +111,7 @@ export async function saveBlogDraft(
   id: string | undefined,
   raw: unknown,
 ) {
-  const { content: rawContent, version } = saveBlog.parse(raw);
+  const { content: rawContent, version, creationKey, confirmScheduleCancellation } = saveBlog.parse(raw);
   const warnings = htmlWarnings([
     ...rawContent.sections,
     ...rawContent.templateOverrides.flatMap((item) =>
@@ -123,6 +124,15 @@ export async function saveBlogDraft(
   return withAccessChange(async (tx) => {
     await requirePermission(tx, userId, "cms.blog.edit");
     await enforceRateLimit(tx, `blog-save:${userId}`, 60);
+    // withAccessChange holds the database lock across lookup and creation.
+    // A replay only recovers the identity. Further edits require a versioned PUT.
+    if (!id && creationKey) {
+      const existing = await tx.blogPost.findUnique({
+        where: { createdById_creationKey: { createdById: userId, creationKey } },
+        select: summary,
+      });
+      if (existing) return { ...existing, replayed: true };
+    }
     const categories = await tx.blogCategory.findMany({
       where: { id: { in: content.categories.map((category) => category.id) } },
       select: { id: true, name: true, slug: true },
@@ -156,6 +166,8 @@ export async function saveBlogDraft(
     const draftChanged = !!previous && snapshot(previous) !== snapshot(content);
     if (current && current.version !== version)
       throw new AccessError(m.conflict, 409, "VERSION_CONFLICT");
+    if (current?.scheduledAt && draftChanged && !confirmScheduleCancellation)
+      throw new AccessError(m.blogScheduleConfirmation, 409, "SCHEDULE_CONFIRMATION_REQUIRED");
     if (!content.slug)
       content.slug =
         current?.slug ??
@@ -189,7 +201,7 @@ export async function saveBlogDraft(
             slug: content.slug,
             draft: content,
             authorId: content.authorId,
-            ...(draftChanged ? clearSchedule : {}),
+            ...(current.scheduledAt && confirmScheduleCancellation ? clearSchedule : {}),
             version: { increment: 1 },
           },
           select: summary,
@@ -201,6 +213,7 @@ export async function saveBlogDraft(
             draft: content,
             authorId: content.authorId,
             createdById: userId,
+            creationKey,
             position:
               ((await tx.blogPost.aggregate({ _max: { position: true } }))._max
                 .position ?? 0) + 1,
@@ -218,7 +231,7 @@ export async function saveBlogDraft(
     return {
       ...post,
       warnings,
-      scheduleCancelled: !!current?.scheduledAt && draftChanged,
+      scheduleCancelled: !!current?.scheduledAt && !!confirmScheduleCancellation,
     };
   });
 }

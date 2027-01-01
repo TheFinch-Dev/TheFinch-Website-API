@@ -6,6 +6,7 @@ export const blogMessages = {
   blogTrashed: "Post moved to Trash. Its public page is no longer available.",
   blogTrashRestored: "Post restored as a draft. Publish when ready.",
   blogScheduled: "Publishing scheduled for the selected time.",
+  blogScheduleConfirmation: "Confirm that saving this draft will cancel its scheduled publication.",
   blogScheduleCancelled: "Publishing schedule cancelled.",
   blogSchedulePermission:
     "The scheduled publisher no longer has permission. Schedule again with an authorised publisher.",

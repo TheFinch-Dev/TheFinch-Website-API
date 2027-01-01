@@ -289,6 +289,8 @@ model BlogPost {
   slug String @unique @db.VarChar(160)
   title String @db.VarChar(200)
   createdById    String
+  creationKey    String? @db.VarChar(36)
+  @@unique([createdById, creationKey])
   draft Json
   version Int @default(0)
   position Int @default(0)

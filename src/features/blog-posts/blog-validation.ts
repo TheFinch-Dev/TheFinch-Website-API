@@ -704,7 +704,12 @@ export const blogContent = z
     };
   });
 export const saveBlog = z
-  .object({ content: blogContent, version: z.number().int().min(0) })
+  .object({
+    content: blogContent,
+    version: z.number().int().min(0),
+    creationKey: z.string().uuid().optional(),
+    confirmScheduleCancellation: z.boolean().optional(),
+  })
   .strict();
 export const blogAction = z
   .object({
